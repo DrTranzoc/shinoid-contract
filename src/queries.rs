@@ -1,6 +1,6 @@
 use cosmwasm_std::{Addr, Deps, StdError, StdResult};
 
-use crate::{datatypes::{InuHuntGame, NftKey, TokenData}, msg::{QueryStateResponse, QueryUserDataResponse}, state::{TOKENS_DATA, TOKENS_GAME, USERS_DATA}};
+use crate::{datatypes::{InuHuntGame, NftKey, RewardOdds, TokenData}, msg::{QueryStateResponse, QueryUserDataResponse}, state::{CHEST_REWARDS, TOKENS_DATA, TOKENS_GAME, USERS_DATA}};
 
 pub(crate) fn get_user_data(deps : Deps, address : Addr) -> StdResult<QueryUserDataResponse> {
     let user_data = match USERS_DATA.may_load(deps.storage, address) {
@@ -20,7 +20,8 @@ pub(crate) fn get_user_data(deps : Deps, address : Addr) -> StdResult<QueryUserD
         locked_tokens : locked_tokens,
         redeemable_items : user_data.redeemable_items,
         chest_keys : user_data.chest_keys,
-        redeemable_chests : user_data.redeemable_chests
+        redeemable_chests : user_data.redeemable_chests,
+        active_hunts : user_data.active_hunts
     })
 }
 
@@ -47,6 +48,14 @@ pub(crate) fn get_inu_hunt_game(deps : Deps, game_id : u64) -> StdResult<InuHunt
     match games {
         Ok(game) => Ok(game),
         Err(_) => Err(StdError::not_found("InuHuntGame not found for the given game_id")),
+    }
+}
+
+pub(crate) fn get_rewards(deps : Deps, chest_type : String) -> StdResult<Vec<RewardOdds>> {
+    let rewards = CHEST_REWARDS.may_load(deps.storage, chest_type)?;
+    match rewards {
+        Some(rewards) => Ok(rewards),
+        None => Err(StdError::not_found("Rewards not found for the given chest type")),
     }
 }
 

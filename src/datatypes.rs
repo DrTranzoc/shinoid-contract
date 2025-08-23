@@ -44,7 +44,8 @@ pub struct UserData {
     pub redeemable_items : Vec<u32>, //Items that can be minted to an Honorais
     pub redeemable_chests : Vec<ConcreteChest>,
     pub chest_keys : Vec<ChestKey>,
-    pub last_bonus_key_purchase : u64
+    pub last_bonus_key_purchase : u64,
+    pub active_hunts : Vec<u64>
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -148,6 +149,7 @@ pub struct InuHuntGame {
     pub user : Addr,
     pub token_id : String,
     pub token_collection : String,
+    pub difficulty_level : String,
     pub difficulty : HuntDifficultySetting,
     pub board_state : [[u8; 8]; 8], //Value 0 = free cell, value 1 = final chest, value 2 = random $HONOR reward, value 3 = trap, value 4 = player visited cells
     pub current_player_position : (u8, u8),
@@ -160,6 +162,7 @@ pub struct InuHuntGame {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 pub enum InuGameState {
     Ongoing,
+    Stuck,
     Finished
 }
 
@@ -167,6 +170,7 @@ impl fmt::Display for InuGameState {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
        match self {
            InuGameState::Ongoing { .. }  => write!(f, "ongoing"),
+           InuGameState::Stuck { .. } => write!(f, "stuck"),
            InuGameState::Finished { .. } => write!(f, "finished"),
        }
     }

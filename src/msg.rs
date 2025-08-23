@@ -6,7 +6,7 @@ use cw20::Cw20ReceiveMsg;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::datatypes::{ChestKey, ConcreteChest, ContractBank, InuHuntConfig, NftKey, InuHuntGame, TokenData};
+use crate::datatypes::{RewardOdds, ChestKey, ConcreteChest, ContractBank, InuHuntConfig, NftKey, InuHuntGame, TokenData};
 
 #[cw_serde]
 pub struct InstantiateMsg {
@@ -163,6 +163,8 @@ pub enum QueryMsg {
     GetInuHuntState { game_id : u64 },
     #[returns(QueryStateResponse)]
     GetState { },
+    #[returns(Vec<RewardOdds>)]
+    GetRewards { chest_type : String }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -170,7 +172,8 @@ pub struct QueryUserDataResponse {
     pub locked_tokens : Vec<NftKey>, // collection address -> token_id
     pub redeemable_items : Vec<u32>, // Items that can be minted to an Honorais
     pub chest_keys : Vec<ChestKey>,
-    pub redeemable_chests : Vec<ConcreteChest>
+    pub redeemable_chests : Vec<ConcreteChest>,
+    pub active_hunts : Vec<u64>
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -220,7 +223,7 @@ pub enum BattlegroundExecuteMsg {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[cw_serde]
 pub enum Operation {
     IncreaseHonorBalance {
         amount : Uint128

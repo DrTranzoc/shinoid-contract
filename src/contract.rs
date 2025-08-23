@@ -5,15 +5,16 @@ use cosmwasm_std::{entry_point, Binary, Deps, DepsMut, Env, MessageInfo, Respons
 use cw2::set_contract_version;
 use cw20::Cw20ReceiveMsg;
 
-use crate::{datatypes::{ChestKey, CollectionArchetype, ConcreteChest, ContractBank, HuntDifficulty, HuntDifficultySetting, InuGameState, InuHuntConfig, InuHuntGame, NftKey, Reward, RewardOdds, RewardType, State, TokenData, TokenFamily, TokenMetadata, TokenState, UserData}, helpers::{change_cell_value, combine_u64_with_addr, generate_initial_grid, get_advanced_token_key, get_cell_value, hash_two_numbers, roll_number, send_nft, send_tokens, standard_error, standard_unwrapped_error}, msg::{BattlegroundExecuteMsg, Cw721ReceiveMsg, ExecuteMsg, InstantiateMsg, MigrateMsg, NftReceiveMsg, Operation, QueryMsg, ShinoidOperation, TokenReceiveMsg, UpdateMetadataOperation, UpdateStatePayload}, queries::{get_inu_hunt_game, get_state, get_tokens_data, get_user_data}, state::{CHEST_ID, CHEST_REWARDS, GAME_ID, KEY_ID, METADATA_MAP, STATE, TOKENS_DATA, TOKENS_GAME, USERS_DATA}, ContractError};
+use crate::{datatypes::{ChestKey, CollectionArchetype, ConcreteChest, ContractBank, HuntDifficulty, HuntDifficultySetting, InuGameState, InuHuntConfig, InuHuntGame, NftKey, Reward, RewardOdds, RewardType, State, TokenData, TokenFamily, TokenMetadata, TokenState, UserData}, helpers::{change_cell_value, combine_u64_with_addr, generate_initial_grid, get_advanced_token_key, get_cell_value, hash_two_numbers, roll_number, send_nft, send_tokens, standard_error, standard_unwrapped_error}, msg::{BattlegroundExecuteMsg, Cw721ReceiveMsg, ExecuteMsg, InstantiateMsg, MigrateMsg, NftReceiveMsg, Operation, QueryMsg, ShinoidOperation, TokenReceiveMsg, UpdateMetadataOperation, UpdateStatePayload}, queries::{get_inu_hunt_game, get_rewards, get_state, get_tokens_data, get_user_data}, state::{CHEST_ID, CHEST_REWARDS, GAME_ID, KEY_ID, METADATA_MAP, STATE, TOKENS_DATA, TOKENS_GAME, USERS_DATA}, ContractError};
 
 // version info for migration info
 const CONTRACT_NAME: &str = "crates.io:shinoids_contract";
 const CONTRACT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const MIGRATE_VERSION: &str = "0.1.0";
+const MIGRATE_VERSION: &str = "0.3.1";
 
 #[cfg_attr(not(feature = "library"), entry_point)]
-pub fn migrate(_deps: DepsMut, _env: Env, _msg: MigrateMsg) -> StdResult<Response> {
+pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> StdResult<Response> {
+    set_contract_version(deps.storage, CONTRACT_NAME, MIGRATE_VERSION)?;
     Ok(Response::default())
 }
 
@@ -77,6 +78,7 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
     STATE.save(deps.storage, &state)?;
     GAME_ID.save(deps.storage, &0)?;
     KEY_ID.save(deps.storage, &0)?;
+    CHEST_ID.save(deps.storage, &0)?;
     
     Ok(Response::default())
 }
@@ -113,6 +115,7 @@ pub fn query(deps: Deps, _env: Env, msg: QueryMsg) -> StdResult<Binary> {
         QueryMsg::GetState {} => to_json_binary(&get_state(deps)?),
         QueryMsg::GetInuHuntState { game_id } => to_json_binary(&get_inu_hunt_game(deps, game_id)?),
         QueryMsg::GetTokensData { tokens } => to_json_binary(&get_tokens_data(deps, tokens)?),
+        QueryMsg::GetRewards { chest_type } => to_json_binary(&get_rewards(deps, chest_type)?),
     }
 }
 
@@ -375,6 +378,7 @@ pub(crate) fn lock_nft(deps: &mut DepsMut, env : Env, sender : String, token_id 
             redeemable_chests : Vec::new(),
             locked_tokens: HashMap::new(),
             chest_keys : Vec::new(),
+            active_hunts : Vec::new(),
             last_bonus_key_purchase : 0
         },
         Err(err) => return Err(ContractError::Std(standard_unwrapped_error(format!("Couldn't lock the token : {}", err.to_string()))))
@@ -411,12 +415,11 @@ pub(crate) fn lock_nft(deps: &mut DepsMut, env : Env, sender : String, token_id 
 }
 
 //SHINOID SPECIFIC FUNCTIONS
-
 fn start_new_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection : String, token_id : String, difficulty : String) -> Result<Response, ContractError> {
     let state = STATE.load(deps.storage)?;
 
     let token_key = (collection.clone(), token_id.clone());
-
+    
     let mut token_data = match TOKENS_DATA.may_load(deps.storage, token_key.clone()) {
         Ok(Some(token)) => token,
         Ok(None) => return Err(ContractError::Std(standard_unwrapped_error(format!("Token not found for collection {} and token_id {}", collection.clone(), token_id.clone())))),
@@ -441,12 +444,14 @@ fn start_new_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection 
 
     ensure!(metadata.token_family.to_string() == TokenFamily::Inu.to_string(), standard_unwrapped_error("Token is not an Inu".to_string()));
 
+    let mut user_data : UserData  = USERS_DATA.load(deps.storage, info.sender.clone())?;
+
     //Execute logic here
-    let difficulty = if difficulty == "easy" { state.inu_hunt_config.difficulty_setting.easy } 
+    let difficulty_setting = if difficulty == "easy" { state.inu_hunt_config.difficulty_setting.easy } 
                                             else if difficulty == "medium" { state.inu_hunt_config.difficulty_setting.medium } 
                                             else { state.inu_hunt_config.difficulty_setting.hard};
 
-    let initial_state = generate_initial_grid(env.block.time.seconds() as u32, difficulty.max_bonus);
+    let initial_state = generate_initial_grid(env.block.time.seconds() as u32, difficulty_setting.max_bonus);
 
     let game_id = GAME_ID.load(deps.storage)? + 1;
 
@@ -455,14 +460,17 @@ fn start_new_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection 
         user : info.sender.clone(),
         token_collection : collection.clone(),
         token_id : token_id.clone(),
-        difficulty : difficulty.clone(),
+        difficulty_level : difficulty,
+        difficulty : difficulty_setting.clone(),
         board_state : initial_state.0,
         current_player_position : initial_state.1,
-        remaining_steps : difficulty.max_steps,
+        remaining_steps : difficulty_setting.max_steps,
         game_state : InuGameState::Ongoing,
         seed : combine_u64_with_addr(env.block.time.seconds(), &info.sender.clone()),
         stuck_at : 0
     };
+
+    user_data.active_hunts.push(game_id);
 
     let game_token_key = (game_id.clone(), get_advanced_token_key(collection.clone(), token_id.clone()));
 
@@ -471,6 +479,7 @@ fn start_new_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection 
 
     TOKENS_GAME.save(deps.storage, game_token_key.clone(), &inu_game)?;
     TOKENS_DATA.save(deps.storage, token_key.clone(), &token_data)?;
+    USERS_DATA.save(deps.storage, info.sender.clone(), &user_data)?;
     GAME_ID.save(deps.storage, &game_id)?;
 
     Ok(
@@ -485,6 +494,8 @@ fn start_new_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection 
 fn quit_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection : String, token_id : String, game_id : u64) -> Result<Response, ContractError> {
     let game_token_key = (game_id, get_advanced_token_key(collection.clone(), token_id.clone()));
     let token_key = (collection.clone(), token_id.clone());
+
+    let mut user_data : UserData = USERS_DATA.load(deps.storage, info.sender.clone())?;
 
     let mut inu_game = match TOKENS_GAME.may_load(deps.storage, game_token_key.clone()) {
         Ok(Some(game)) => game,
@@ -511,8 +522,10 @@ fn quit_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection : Str
     token_data.state = TokenState::Idle;
     token_data.cooldown_from = env.block.time.seconds();
 
-    TOKENS_DATA.save(deps.storage, token_key.clone(), &token_data)?;
+    user_data.active_hunts.retain_mut(|x| *x == game_id);
 
+    USERS_DATA.save(deps.storage, info.sender.clone(), &user_data)?;
+    TOKENS_DATA.save(deps.storage, token_key.clone(), &token_data)?;
     TOKENS_GAME.save(deps.storage, game_token_key.clone(), &inu_game)?;
 
     Ok(
@@ -524,13 +537,22 @@ fn quit_inu_hunt(deps : DepsMut, info : MessageInfo, env : Env, collection : Str
 fn take_a_step(deps : DepsMut, info : MessageInfo, env : Env, collection : String, token_id : String, game_id : u64, cell_x : u8, cell_y : u8) -> Result<Response, ContractError> {
     
     let state : State = STATE.load(deps.storage)?;
-    let game_token_key = (game_id, get_advanced_token_key(collection.clone(), token_id.clone()));
+    let game_token_key = (game_id.clone(), get_advanced_token_key(collection.clone(), token_id.clone()));
 
-    let mut inu_game = match TOKENS_GAME.may_load(deps.storage, game_token_key.clone()) {
+    let mut inu_game : InuHuntGame = match TOKENS_GAME.may_load(deps.storage, game_token_key.clone()) {
         Ok(Some(game)) => game,
         Ok(None) => return standard_error(format!("Token collection {} and token_id {} : has no games", collection.clone(), token_id.clone())),
         Err(e) => return standard_error(e.to_string())
     };
+
+    let token_key = (collection.clone(), token_id.clone());
+    let mut token_data = match TOKENS_DATA.may_load(deps.storage, token_key.clone()) {
+        Ok(Some(token)) => token,
+        Ok(None) => return Err(ContractError::Std(standard_unwrapped_error(format!("Token not found for collection {} and token_id {}", collection.clone(), token_id.clone())))),
+        Err(e) => return Err(ContractError::Std(standard_unwrapped_error(e.to_string())))
+    };
+
+    ensure!(token_data.owner == info.sender.clone(), standard_unwrapped_error("You don't own the token".to_string()));
 
     if inu_game.game_state.to_string() == "finished" {
         return standard_error("Game is already finished.".to_string())
@@ -568,20 +590,25 @@ fn take_a_step(deps : DepsMut, info : MessageInfo, env : Env, collection : Strin
         None => return standard_error("Invalid step".to_string())
     };
 
-    if new_cell_value >= 3 {
-        return standard_error("You already visited this cell".to_string())
+    if new_cell_value == 3 {
+        return standard_error("You cannot visit a cell with a discovered trap".to_string())
     }
+
+    let mut user_data : UserData = USERS_DATA.load(deps.storage, inu_game.user.clone())?;
 
     let mut global_seed = hash_two_numbers((cell_x + cell_y) as u64, hash_two_numbers(inu_game.seed, env.block.time.seconds()));
 
     let mut status : String;
     let mut reward : String;
     let mut messages : Vec<CosmosMsg> = Vec::new();
+    
+    if inu_game.game_state.to_string() == "stuck".to_string() {
+        inu_game.game_state = InuGameState::Ongoing;
+    }
 
     if new_cell_value == 1 { //CHEST REWARD
-        let mut user_data = USERS_DATA.load(deps.storage, inu_game.user.clone())?;
 
-        let chest_id = CHEST_ID.load(deps.storage)? +1 ;
+        let chest_id = CHEST_ID.load(deps.storage)? + 1 ;
         
         let concrete_chest = ConcreteChest { 
             id : chest_id.clone() , 
@@ -590,10 +617,10 @@ fn take_a_step(deps : DepsMut, info : MessageInfo, env : Env, collection : Strin
         };
 
         inu_game.game_state = InuGameState::Finished;
+        token_data.state = TokenState::Idle;
 
         user_data.redeemable_chests.push(concrete_chest.clone());
-
-        USERS_DATA.save(deps.storage, info.sender.clone(), &user_data)?;
+        user_data.active_hunts.retain_mut(|x| *x == game_id);
 
         status = "game_completed".to_string();
         reward = format!("{} chest", concrete_chest.chest_type.to_string());
@@ -611,7 +638,9 @@ fn take_a_step(deps : DepsMut, info : MessageInfo, env : Env, collection : Strin
             funds: vec![],
         }));
 
-    } else if new_cell_value == 2 {
+        CHEST_ID.save(deps.storage, &chest_id)?;
+
+    } else if new_cell_value == 2 { //HONOR REWARD
 
         let honor_to_receive = inu_game.difficulty.bonus_tokens;
 
@@ -658,6 +687,7 @@ fn take_a_step(deps : DepsMut, info : MessageInfo, env : Env, collection : Strin
                 Some(new_board) => new_board,
                 None => return standard_error("Error".to_string())
             };
+            inu_game.game_state = InuGameState::Stuck;
             status = "shinoid_stuck".to_string();
             
         } else {
@@ -679,10 +709,15 @@ fn take_a_step(deps : DepsMut, info : MessageInfo, env : Env, collection : Strin
 
     if inu_game.remaining_steps == 0 {
         inu_game.game_state = InuGameState::Finished;
+        token_data.state = TokenState::Idle;
+        user_data.active_hunts.retain_mut(|x| *x == game_id);
     }
 
     inu_game.current_player_position = (cell_x, cell_y);
+    
     TOKENS_GAME.save(deps.storage, game_token_key.clone(), &inu_game)?;
+    USERS_DATA.save(deps.storage, info.sender.clone(), &user_data)?;
+    TOKENS_DATA.save(deps.storage, token_key.clone(), &token_data)?;
 
     Ok(
         Response::new()
@@ -925,7 +960,7 @@ fn deactivate_neko_boost(deps : DepsMut, info : MessageInfo, collection : String
 
 // GENERIC CONTRACT FUNCTIONS
 
-fn open_chest(deps : DepsMut, info : MessageInfo, env : Env, chest_id : u64) -> Result<Response, ContractError> {
+fn open_chest(deps : DepsMut, info : MessageInfo, _env : Env, chest_id : u64) -> Result<Response, ContractError> {
     
     let state = STATE.load(deps.storage)?;
 
@@ -940,7 +975,7 @@ fn open_chest(deps : DepsMut, info : MessageInfo, env : Env, chest_id : u64) -> 
         None => return standard_error(format!("Chest with id {} not found in user's redeemable chests", chest_id))
     };
 
-    let chest_key = match user_data.chest_keys.iter().find(|key| key.key_type != chest.chest_type.clone().to_string()) {
+    let chest_key = match user_data.chest_keys.iter().find(|key| key.key_type == chest.chest_type.clone().to_string()) {
         Some(c) => c.clone(),
         None => return standard_error(format!("You don't own the key to open this chest, a {} key is required", chest.chest_type.clone().to_string()))
     };
