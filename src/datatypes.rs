@@ -189,9 +189,92 @@ pub struct RewardOdds {
     pub odds : u16 //1% = 1000
 }
 
+impl RewardOdds {
+    pub fn to_config(&self, chest : String) -> RewardConfig {
+        match self.reward.reward_type.clone() {
+            RewardType::Consumable { consumable_name, amount } => {
+                RewardConfig {
+                    target_chest: chest,
+                    reward_name : self.reward.reward_name.clone(),
+                    reward_id: self.reward.clone().reward_id,
+                    reward_type: self.reward.clone().reward_type.to_string(),
+                    odds: self.odds,
+                    denom: None,
+                    token_amount: None,
+                    consumable_amount: Some(amount),
+                    is_native: None,
+                    item_catalog_id: None,
+                    consumable_name : Some(consumable_name)
+                }
+            },
+            RewardType::NFT { } => {
+                RewardConfig {
+                    target_chest: chest,
+                    reward_name : self.reward.reward_name.clone(),
+                    reward_id: self.reward.clone().reward_id,
+                    reward_type: self.reward.clone().reward_type.to_string(),
+                    odds: self.odds,
+                    denom: None,
+                    token_amount: None,
+                    consumable_amount: None,
+                    is_native: None,
+                    item_catalog_id: None,
+                    consumable_name : None
+                }
+            },
+            RewardType::Honor { amount} => {
+                RewardConfig {
+                    target_chest: chest,
+                    reward_name : self.reward.reward_name.clone(),
+                    reward_id: self.reward.clone().reward_id,
+                    reward_type: self.reward.clone().reward_type.to_string(),
+                    odds: self.odds,
+                    denom: None,
+                    token_amount: Some(amount),
+                    consumable_amount: None,
+                    is_native: None,
+                    item_catalog_id: None,
+                    consumable_name : None
+                }
+            },
+            RewardType::Token { denom, is_native, amount} => {
+                RewardConfig {
+                    target_chest: chest,
+                    reward_name : self.reward.reward_name.clone(),
+                    reward_id: self.reward.clone().reward_id,
+                    reward_type: self.reward.clone().reward_type.to_string(),
+                    odds: self.odds,
+                    denom: Some(denom),
+                    token_amount: Some(amount),
+                    consumable_amount: None,
+                    is_native: Some(is_native),
+                    item_catalog_id: None,
+                    consumable_name : None
+                }
+            },
+            RewardType::Item { item_catalog_id } => {
+                RewardConfig {
+                    target_chest: chest,
+                    reward_name : self.reward.reward_name.clone(),
+                    reward_id: self.reward.clone().reward_id,
+                    reward_type: self.reward.clone().reward_type.to_string(),
+                    odds: self.odds,
+                    denom: None,
+                    token_amount: None,
+                    consumable_amount: None,
+                    is_native: None,
+                    item_catalog_id: Some(item_catalog_id),
+                    consumable_name : None
+                }
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 pub struct Reward {
     pub reward_id : String,
+    pub reward_name : String,
     pub reward_type : RewardType,
 }
 
@@ -203,7 +286,7 @@ pub enum RewardType {
         is_native : bool
     },
     NFT {
-
+        
     },
     Honor {
         amount : Uint128
@@ -338,7 +421,7 @@ impl fmt::Display for ChestType {
 //IBC DATATYPES
 
 #[cw_serde]
-pub struct IbcPacketIncoming {
+pub struct IbcPacketOutgoing {
     pub request_id : u128,
     pub timestamp : u64,
     pub chain_prefix : String,
@@ -357,7 +440,7 @@ pub enum PacketType {
         user : Addr,
         token_id : String,
         collection : String,
-        native_address : Option<Addr> //Used when the satellite comes from INJ, a destination address is needed
+        native_address : Option<String> //Used when the satellite comes from INJ, a destination address is needed
     }
 }
 
@@ -370,7 +453,7 @@ impl fmt::Display for PacketType {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[cw_serde]
 pub enum AckMessage {
     Error {
         error : String

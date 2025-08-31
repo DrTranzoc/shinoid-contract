@@ -6,7 +6,7 @@ use cw20::Cw20ReceiveMsg;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::datatypes::{RewardOdds, ChestKey, ConcreteChest, ContractBank, InuHuntConfig, NftKey, InuHuntGame, TokenData};
+use crate::datatypes::{ChestKey, ConcreteChest, ContractBank, InuHuntConfig, NftKey, InuHuntGame, TokenData};
 
 #[cw_serde]
 pub struct InstantiateMsg {
@@ -116,6 +116,9 @@ pub enum ExecuteMsg {
         denom : String,
         amount : Uint128,
         is_native : bool
+    },
+    WithdrawNftFromTrasury {
+        nfts : Vec<NftKey>
     }
 }
 
@@ -163,7 +166,7 @@ pub enum QueryMsg {
     GetInuHuntState { game_id : u64 },
     #[returns(QueryStateResponse)]
     GetState { },
-    #[returns(Vec<RewardOdds>)]
+    #[returns(Vec<RewardConfig>)]
     GetRewards { chest_type : String }
 }
 
@@ -274,17 +277,16 @@ pub enum ShinoidOperation {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 pub struct RewardConfig {
     pub target_chest : String,
+    pub reward_name : String,
     pub reward_id : String,
-    pub reward_type : String, // e.g. "token", "item", "consumable"
+    pub reward_type : String, //"token", "item", "consumable", "nft", "honor"
     pub odds : u16,
     pub denom : Option<String>,
     pub token_amount : Option<Uint128>,
     pub consumable_amount : Option<u8>,
     pub is_native : Option<bool>,
     pub item_catalog_id : Option<u32>,
-    pub consumable_name : Option<String>,
-    pub nft_collection : Option<String>,
-    pub nft_token_id : Option<String>,
+    pub consumable_name : Option<String>
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]

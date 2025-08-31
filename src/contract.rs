@@ -10,7 +10,7 @@ use crate::{datatypes::{ChestKey, CollectionArchetype, ConcreteChest, ContractBa
 // version info for migration info
 const CONTRACT_NAME: &str = "crates.io:shinoids_contract";
 const CONTRACT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const MIGRATE_VERSION: &str = "0.3.1";
+const MIGRATE_VERSION: &str = "0.4.0";
 
 #[cfg_attr(not(feature = "library"), entry_point)]
 pub fn migrate(deps: DepsMut, _env: Env, _msg: MigrateMsg) -> StdResult<Response> {
@@ -41,6 +41,7 @@ pub fn instantiate(deps: DepsMut, _env: Env, info: MessageInfo, msg: Instantiate
         let new_reward = RewardOdds {
             reward : Reward {
                 reward_id : config.reward_id.clone(),
+                reward_name : config.reward_name.clone(),
                 reward_type : RewardType::from_config(config.clone())
             },
             odds : config.odds.clone()
@@ -105,6 +106,7 @@ pub fn execute(deps: DepsMut, _env: Env, info: MessageInfo, msg: ExecuteMsg) -> 
         ExecuteMsg::DepositTokenForTreasury { } => deposit_token(deps, info),
         ExecuteMsg::ClaimItems { target_token_id, items_metadata } => claim_items(deps, info, _env, items_metadata, target_token_id),
         ExecuteMsg::WithdrawFromTrasury { denom, amount, is_native } => withdraw_token_from_treasury(deps, info, denom, amount, is_native),
+        ExecuteMsg::WithdrawNftFromTrasury { nfts } => withdraw_nft_from_treasury(deps, info, nfts)
     }
 }
 
@@ -173,12 +175,18 @@ fn update_state(
         state.inu_hunt_config.difficulty_setting = hunt_difficulty
     }
     if let Some(rewards_list) = state_changes.rewards_list {
+        
+        for key in CHEST_REWARDS.keys(deps.storage, None, None, cosmwasm_std::Order::Ascending).collect::<Vec<StdResult<String>>>() {
+            CHEST_REWARDS.remove(deps.storage, key?);
+        }
+
         let mut chest_odds: HashMap<String, Vec<RewardOdds>> = HashMap::new();
 
         rewards_list.iter().for_each(|config| {
             let new_reward = RewardOdds {
                 reward : Reward {
                     reward_id : config.reward_id.clone(),
+                    reward_name : config.reward_name.clone(),
                     reward_type : RewardType::from_config(config.clone())
                 },
                 odds : config.odds.clone()
@@ -1041,7 +1049,7 @@ fn open_chest(deps : DepsMut, info : MessageInfo, _env : Env, chest_id : u64) ->
                 let nft_prize = state.bank.nfts[nft_roll].clone();
 
                 messages.push(send_nft(nft_prize.collection.clone(), nft_prize.token_id.clone(), info.sender.clone().to_string()));
-                prize_details = format!("NFT with collection {} and token_id {} found", nft_prize.collection, nft_prize.token_id);
+                prize_details = format!("{};{}", nft_prize.collection, nft_prize.token_id);
                 
             }, //Send immediately
             RewardType::Honor { amount } => {
@@ -1178,16 +1186,13 @@ fn buy_bonus_key(deps : DepsMut, info : MessageInfo, env : Env) -> Result<Respon
     
     let key_id = KEY_ID.load(deps.storage)? + 1;
 
-    let seed = combine_u64_with_addr(env.block.time.seconds(), &info.sender.clone());
-
-    let new_chest = ChestKey {
+    user_data.chest_keys.push(ChestKey {
         key_id : key_id.clone(),
         key_type : "rare".to_string(),
-        seed: seed,
-    };
+        seed: combine_u64_with_addr(env.block.time.seconds(), &info.sender.clone()),
+    });
 
-    user_data.chest_keys.push(new_chest);
-
+    USERS_DATA.save(deps.storage, info.sender.clone(), &user_data)?;
     KEY_ID.save(deps.storage, &key_id)?;
 
     Ok(
@@ -1224,7 +1229,7 @@ fn claim_items(deps : DepsMut, info : MessageInfo, env : Env, items_catalog_id :
         ensure!(user_data.redeemable_items.contains(&item_catalog_id), standard_unwrapped_error(format!("Item catalog id {} does not exist", item_catalog_id)));
     }
 
-    user_data.redeemable_items.retain(|item| items_catalog_id.contains(&item));
+    user_data.redeemable_items.retain(|item| !items_catalog_id.contains(&item));
 
     USERS_DATA.save(deps.storage, info.sender.clone(), &user_data)?;
 
@@ -1313,6 +1318,8 @@ fn withdraw_token_from_treasury(deps : DepsMut, info : MessageInfo, denom : Stri
 
         *entry = entry.saturating_sub(amount);
 
+        STATE.save(deps.storage, &state)?;
+
         Ok(Response::new()
             .add_attribute("action", "withdraw_native_token_from_treasury")
             .add_attribute("denom", denom.clone())
@@ -1330,10 +1337,30 @@ fn withdraw_token_from_treasury(deps : DepsMut, info : MessageInfo, denom : Stri
 
         *entry = entry.saturating_sub(amount);
 
+        STATE.save(deps.storage, &state)?;
+
         Ok(Response::new()
             .add_attribute("action", "withdraw_cw20_token_from_treasury")
             .add_attribute("denom", denom.clone())
             .add_attribute("amount", amount.to_string())
             .add_message(send_tokens(amount, info.sender.to_string(), denom)))
     }
+}
+
+fn withdraw_nft_from_treasury(deps : DepsMut, info : MessageInfo, nfts : Vec<NftKey>) -> Result<Response, ContractError> {
+
+    let mut state = STATE.load(deps.storage)?;
+
+    ensure!(info.sender.clone() == state.admin, standard_unwrapped_error("Only the admin can call this function".to_string()));
+
+
+    let mut messages : Vec<CosmosMsg> = Vec::new();
+    for nft in nfts {
+        messages.push(send_nft(nft.collection.clone(), nft.token_id.clone(), info.sender.clone().to_string()));
+        state.bank.nfts.retain(|x| x.collection != nft.collection || x.token_id != nft.token_id);
+    }
+
+    STATE.save(deps.storage, &state)?;
+
+    Ok(Response::new().add_messages(messages))
 }

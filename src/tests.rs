@@ -52,6 +52,7 @@ mod tests {
             },
             rewards_list: vec![RewardConfig {
                 target_chest: "rare".to_string(),
+                reward_name : "test".to_string(),
                 reward_id: "reward1".to_string(),
                 reward_type: "token".to_string(),
                 odds: 100,
@@ -60,9 +61,7 @@ mod tests {
                 consumable_amount: None,
                 is_native: Some(true),
                 item_catalog_id: None,
-                consumable_name: None,
-                nft_collection: None,
-                nft_token_id: None,
+                consumable_name: None
             }],
             min_action_cooldown_time: 10,
             bonus_key_cooldown: 10,

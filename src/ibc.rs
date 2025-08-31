@@ -3,7 +3,7 @@ use cosmwasm_std::{ensure, Ibc3ChannelOpenResponse, IbcBasicResponse, IbcChannel
 use cosmwasm_std::{entry_point, from_json, to_json_binary, Addr, Binary, CosmosMsg, DepsMut, Env, StdResult, WasmMsg};
 
 use crate::contract::{lock_nft, unlock_nft};
-use crate::datatypes::{AckMessage, IbcPacketIncoming, PacketType, State};
+use crate::datatypes::{AckMessage, IbcPacketOutgoing, PacketType, State};
 use crate::helpers::{convert_bech32_address, get_channel_key, standard_unwrapped_error};
 use crate::msg::BattlegroundExecuteMsg;
 use crate::state::STATE;
@@ -90,7 +90,7 @@ pub fn ibc_packet_receive(
 ) -> StdResult<IbcReceiveResponse> {
 
     let state : State = STATE.load(deps.storage)?;
-    let decoded_msg : IbcPacketIncoming = from_json(msg.packet.data)?;
+    let decoded_msg : IbcPacketOutgoing = from_json(msg.packet.data)?;
     let ack : Binary;
 
     match decoded_msg.packet_type {
@@ -115,7 +115,7 @@ pub fn ibc_packet_receive(
                 }
             };
 
-            match lock_nft(&mut deps, env, local_address.clone(), token_id, collection) {
+            match lock_nft(&mut deps, env, local_address.clone(), token_id.clone(), collection.clone()) {
                 Ok(result) => {
                     if !result {
                         ack = to_json_binary(&AckMessage::Error { error: "Error while locking remote NFT".to_string() })?;
@@ -131,6 +131,10 @@ pub fn ibc_packet_receive(
             Ok(
                 IbcReceiveResponse::new(ack)
                 .add_attribute("from", decoded_msg.chain_prefix.clone())
+                .add_attribute("ibc_packet_type", "lock_request")
+                .add_attribute("from_address", user.to_string().clone())
+                .add_attribute("local_address", local_address.clone())
+                .add_attribute("token_key", format!("{};{}", collection.clone(), token_id.clone()))
                 .add_message(CosmosMsg::Wasm(WasmMsg::Execute {
                     contract_addr: state.main_contract.clone(),
                     msg: to_json_binary(
@@ -162,7 +166,7 @@ pub fn ibc_packet_receive(
                 }
             };
 
-            match unlock_nft(deps, env, local_address, token_id, collection) {
+            match unlock_nft(deps, env, local_address.clone(), token_id.clone(), collection.clone()) {
                 Ok(result) => {
                     if !result {
                         ack = to_json_binary(&AckMessage::Error { error: "Error while unlocking NFT".to_string() })?;
@@ -178,6 +182,11 @@ pub fn ibc_packet_receive(
             Ok(
                 IbcReceiveResponse::new(ack)
                 .add_attribute("from", decoded_msg.chain_prefix.clone())
+                .add_attribute("ibc_packet_type", "unlock_request")
+                .add_attribute("from_address", user.to_string().clone())
+                .add_attribute("local_address", local_address)
+                .add_attribute("token_key", format!("{};{}", collection.clone(), token_id.clone()))
+                .add_attribute("token_key", format!("{};{}", collection.clone(), token_id.clone()))
             )
         }
     }

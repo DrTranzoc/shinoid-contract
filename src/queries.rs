@@ -1,6 +1,6 @@
 use cosmwasm_std::{Addr, Deps, StdError, StdResult};
 
-use crate::{datatypes::{InuHuntGame, NftKey, RewardOdds, TokenData}, msg::{QueryStateResponse, QueryUserDataResponse}, state::{CHEST_REWARDS, TOKENS_DATA, TOKENS_GAME, USERS_DATA}};
+use crate::{datatypes::{InuHuntGame, NftKey, RewardOdds, TokenData}, msg::{QueryStateResponse, QueryUserDataResponse, RewardConfig}, state::{CHEST_REWARDS, TOKENS_DATA, TOKENS_GAME, USERS_DATA}};
 
 pub(crate) fn get_user_data(deps : Deps, address : Addr) -> StdResult<QueryUserDataResponse> {
     let user_data = match USERS_DATA.may_load(deps.storage, address) {
@@ -51,10 +51,12 @@ pub(crate) fn get_inu_hunt_game(deps : Deps, game_id : u64) -> StdResult<InuHunt
     }
 }
 
-pub(crate) fn get_rewards(deps : Deps, chest_type : String) -> StdResult<Vec<RewardOdds>> {
-    let rewards = CHEST_REWARDS.may_load(deps.storage, chest_type)?;
+pub(crate) fn get_rewards(deps : Deps, chest_type : String) -> StdResult<Vec<RewardConfig>> {
+    let rewards = CHEST_REWARDS.may_load(deps.storage, chest_type.clone())?;
     match rewards {
-        Some(rewards) => Ok(rewards),
+        Some(rewards) => Ok(
+            rewards.iter().map(|x| x.to_config(chest_type.clone())).collect::<Vec<RewardConfig>>()
+        ),
         None => Err(StdError::not_found("Rewards not found for the given chest type")),
     }
 }
